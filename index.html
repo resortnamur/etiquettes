@@ -1,0 +1,890 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Générateur d'étiquettes</title>
+
+  <!-- SheetJS local (placer xlsx.full.min.js à côté de ce fichier) -->
+  <script src="./xlsx.full.min.js"></script>
+
+  <style>
+    :root{
+      --label-w: 70mm;
+      --label-h: 37mm;
+      --gap: 3mm;
+      --pad: 3.5mm;
+      --logo-h: 8mm;
+      --font: 10pt;
+    }
+
+    body{ font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 16px; }
+    .toolbar{ display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+    .toolbar button{ padding:8px 10px; cursor:pointer; }
+    .hiddenFile{ position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden; }
+    .fileBtn{ display:inline-flex; align-items:center; padding:8px 10px; border:1px solid #ccc; border-radius:10px; background:#fff; cursor:pointer; user-select:none; }
+    .fileBtn:hover{ background:#f6f6f6; }
+    .groupInput{ padding:8px 10px; border:1px solid #ccc; border-radius:10px; min-width:220px; background:#fff; }
+    .panel{ border:1.5pt solid #000; border-radius:12px; padding:12px; margin:12px 0; }
+    .small{ color:#555; font-size:0.95em; }
+    pre{ white-space:pre-wrap; background:#fafafa; border:1px solid #eee; padding:10px; border-radius:10px; }
+    .sheet{ display:grid; grid-template-columns:repeat(auto-fill, var(--label-w)); gap:var(--gap); align-content:start; }
+    .labelWrap{
+      width:var(--label-w);
+      break-inside:avoid;
+      page-break-inside:avoid;
+      display:inline-block;
+    }
+    .label{
+      width:var(--label-w);
+      min-height:var(--label-h);
+      height:auto;
+      border:1px solid #ddd;
+      border-radius:2mm;
+      padding:var(--pad);
+      box-sizing:border-box;
+      display:flex;
+      flex-direction:column;
+      justify-content:space-between;
+      position:relative;
+      overflow:visible;
+    }
+    .top{ display:flex; justify-content:space-between; align-items:flex-start; gap:6px; }
+    .name{ font-weight:700; font-size:calc(var(--font) + 1pt); line-height:1.05; overflow-wrap:anywhere; word-break:break-word; hyphens:auto; }
+    .logo{ height:var(--logo-h); width:auto; object-fit:contain; flex:0 0 auto; }
+    .nameBlock{ display:flex; flex-direction:column; min-width:0; }
+    .role{ font-size:calc(var(--font) - 1pt); font-weight:700; text-transform:uppercase; letter-spacing:0.3px; margin-top:1mm; }
+    .group{ font-size:calc(var(--font) - 1pt); font-weight:600; margin-top:1mm; }
+    .topRight{ display:flex; align-items:flex-start; gap:2mm; flex:0 0 auto; }
+    .logoBottom{ height:var(--logo-h); width:auto; object-fit:contain; flex:0 0 auto; position:absolute; bottom:2mm; right:2mm; }
+
+    .menu{ font-size:var(--font); line-height:1.15; margin-top:2mm; overflow-wrap:anywhere; word-break:break-word; hyphens:auto; }
+    .courseLine{ margin-bottom:1.2mm; }
+    .courseLabel{ font-weight:700; }
+    .courseValue{ display:inline; }
+    .dishPart{ white-space:normal; }
+    .dishSep{ font-weight:700; }
+    .ico{ font-size:16pt; line-height:1; vertical-align:-2pt; display:inline-block; min-width:1.1em; text-align:center; }
+    .iconOnlyLine .ico{ font-size:18pt; margin-right:1mm; }
+    .allergies{ font-size:calc(var(--font) - 1pt); line-height:1.1; color:#111; overflow-wrap:anywhere; word-break:break-word; hyphens:auto; margin-top:6px; }
+    .allergies strong{ font-weight:700; }
+
+    @media print{
+      body{ margin:0; }
+      .toolbar, .panel{ display:none !important; }
+      .sheet{ display:flex; flex-wrap:wrap; gap:var(--gap); align-content:flex-start; }
+      .labelWrap{ break-inside:avoid; page-break-inside:avoid; }
+      .label{ border:none; break-inside:avoid; page-break-inside:avoid; }
+    }
+
+    @media print{
+      *{
+        -webkit-print-color-adjust:exact;
+        print-color-adjust:exact;
+      }
+      .label{ border:1.5pt solid #000; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <label class="fileBtn" for="file">Choisir un fichier Excel</label>
+    <input id="file" class="hiddenFile" type="file" accept=".xlsx,.xls" />
+
+    <label class="fileBtn" for="logoLcdr">Logo au-dessus</label>
+    <input id="logoLcdr" class="hiddenFile" type="file" accept="image/*" />
+
+    <label class="fileBtn" for="logoGroup">Logo en-dessous</label>
+    <input id="logoGroup" class="hiddenFile" type="file" accept="image/*" />
+
+    <input id="groupName" class="groupInput" type="text" placeholder="Nom du groupe" />
+
+    <select id="displayMode" class="groupInput" aria-label="Mode d'affichage des menus">
+      <option value="full">Afficher icône + nom complet</option>
+      <option value="icons">Afficher les icônes uniquement</option>
+    </select>
+
+    <button id="helpBtn" type="button">Mode d’emploi</button>
+    <button id="printBtn" disabled>Imprimer</button>
+  </div>
+
+  <div class="panel">
+    <div class="small">
+      Le mode d’affichage permet soit d’imprimer le nom complet des plats avec leur icône,
+      soit d’imprimer uniquement les icônes correspondant aux plats.
+    </div>
+    <details style="margin-top:10px;">
+      <summary>Debug</summary>
+      <pre id="debug"></pre>
+    </details>
+  </div>
+
+  <div id="helpModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; align-items:center; justify-content:center;">
+    <div style="background:#fff; width:min(900px, 95%); max-height:90vh; overflow:auto; padding:24px; border-radius:12px; box-shadow:0 10px 40px rgba(0,0,0,0.3); position:relative;">
+      <button id="closeHelp" style="position:absolute; top:12px; right:12px; padding:6px 10px; cursor:pointer;">Fermer</button>
+
+      <h2>Mode d’emploi</h2>
+
+      <h3>1. Générer les étiquettes</h3>
+      <ol>
+        <li>Cliquez sur « Choisir un fichier Excel ».</li>
+        <li>Sélectionnez votre fichier (.xlsx ou .xls).</li>
+        <li>Les étiquettes apparaissent automatiquement.</li>
+      </ol>
+
+      <h3>2. Choisir le mode d’affichage</h3>
+      <ul>
+        <li><strong>Afficher icône + nom complet</strong> : affiche le nom du plat avec son icône.</li>
+        <li><strong>Afficher les icônes uniquement</strong> : conserve uniquement les icônes pour entrée / plat / dessert.</li>
+      </ul>
+
+      <h3>3. Vérifier le contenu</h3>
+      <ul>
+        <li>Noms</li>
+        <li>Menus (entrée, plat, dessert)</li>
+        <li>Allergies ou remarques</li>
+        <li>Accompagnants éventuels</li>
+      </ul>
+
+      <h3>4. Ajouter des éléments optionnels</h3>
+      <ul>
+        <li>Logo au-dessus : s’affiche en haut à droite.</li>
+        <li>Logo en-dessous : s’affiche en bas à droite.</li>
+        <li>Nom du groupe : s’affiche sous le nom.</li>
+      </ul>
+
+      <h3>5. Impression</h3>
+      <ol>
+        <li>Cliquez sur « Imprimer ».</li>
+        <li>Vérifiez que l’échelle est à 100 %.</li>
+        <li>Désactivez « Ajuster à la page » si nécessaire.</li>
+      </ol>
+
+      <p><strong>Conseil :</strong> Faites toujours un test d’impression avant un tirage complet.</p>
+    </div>
+  </div>
+
+  <div id="sheet" class="sheet"></div>
+
+  <script>
+    if (typeof XLSX === "undefined") {
+      alert("XLSX non chargé. Vérifie que xlsx.full.min.js est dans le même dossier que ce fichier HTML.");
+    }
+
+    const fileInput = document.getElementById('file');
+    const logoLcdrInput = document.getElementById('logoLcdr');
+    const logoGroupInput = document.getElementById('logoGroup');
+    const groupNameInput = document.getElementById('groupName');
+    const displayModeInput = document.getElementById('displayMode');
+    const printBtn = document.getElementById('printBtn');
+    const sheetEl = document.getElementById('sheet');
+    const debugEl = document.getElementById('debug');
+
+    let rows = [];
+    let groupName = "";
+    let displayMode = "full";
+    let logoLcdrDataUrl = null;
+    let logoGroupDataUrl = null;
+
+    let iconAssignments = {
+      entree: new Map(),
+      plat: new Map(),
+      dessert: new Map(),
+    };
+    let usedIconsByCourse = {
+      entree: new Set(),
+      plat: new Set(),
+      dessert: new Set(),
+    };
+
+    function log(...args){
+      debugEl.textContent += args.map(a => typeof a === "string" ? a : JSON.stringify(a, null, 2)).join(" ") + "\n";
+    }
+
+    function cleanDisplayText(value){
+      return String(value ?? "")
+        .replace(/[\u2018\u2019\u2032\u00B4`]/g, "'")
+        .replace(/[\u201C\u201D]/g, '"')
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function esc(value){
+      return cleanDisplayText(value).replace(/[&<>\"]/g, (c) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+      }[c]));
+    }
+
+    function normText(v){
+      return cleanDisplayText(v)
+        .replace(/[']/g, " ")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+    }
+
+    const ICON_RULES = [
+      // Régimes / contraintes explicites
+      { icon:"🌱", priority:120, keys:["vegan","vegane","vegetalien","vegetalienne","vegetal","plant based","sans produit animal"] },
+      { icon:"🥬", priority:118, keys:["vegetarien","vegetarienne","vege","vegetar","sans viande","sans poisson"] },
+      { icon:"🚫", priority:117, keys:["sans gluten","gluten free","celiaque"] },
+      { icon:"🥛", priority:116, keys:["sans lactose","lactose free"] },
+
+      // Entrées / froid
+      { icon:"🦆", priority:112, keys:["foie gras"] },
+      { icon:"🥩", priority:111, keys:["carpaccio","tartare"] },
+      { icon:"🥬", priority:110, keys:["salade","mesclun","roquette","crudite","crudites"] },
+      { icon:"🥣", priority:109, keys:["veloute","potage","soupe","bisque","consomme"] },
+      { icon:"🥧", priority:108, keys:["quiche","tourte","feuillete","terrine"] },
+      { icon:"🍈", priority:107, keys:["melon"] },
+
+      // Mer
+      { icon:"🦞", priority:106, keys:["homard","langouste","langoustine","crabe","tourteau","araignee de mer"] },
+      { icon:"🦐", priority:105, keys:["crevette","crevettes","gambas","scampi","scampis"] },
+      { icon:"🦪", priority:104, keys:["huitre","huitres","moule","moules","coquillage","coquillages","palourde","coque","bulot"] },
+      { icon:"🐙", priority:103, keys:["poulpe","calamar","calamars","seiche","encornet"] },
+      { icon:"🐟", priority:102, keys:["poisson","saumon","truite","thon","cabillaud","morue","lieu","sole","bar","dorade","haddock","colin","merlu","lotte","espadon","sandre","turbot","raie","maquereau","sardine","anchois","saint jacques","st jacques","noix de saint jacques"] },
+
+      // Viandes / protéines
+      { icon:"🥩", priority:101, keys:["boeuf","bœuf","steak","entrecote","entrecôte","filet pur","rumsteck"] },
+      { icon:"🐄", priority:100, keys:["veau","osso bucco","vitello"] },
+      { icon:"🐖", priority:99, keys:["porc","cochon","jambon","lard","bacon","saucisse","saucisson","chorizo","pancetta"] },
+      { icon:"🐑", priority:98, keys:["agneau","mouton"] },
+      { icon:"🦆", priority:97, keys:["canard","magret","confit de canard"] },
+      { icon:"🦌", priority:96, keys:["gibier","biche","cerf","chevreuil","sanglier","faisan"] },
+      { icon:"🍗", priority:95, keys:["poulet","volaille","dinde","pintade","coq","chapon"] },
+      { icon:"🍖", priority:94, keys:["viande","brochette","grillade","barbecue","bbq"] },
+
+      // Plats / bases fréquentes
+      { icon:"🍝", priority:93, keys:["pates","pâtes","spaghetti","tagliatelle","linguine","penne","ravioli","tortellini","lasagne","gnocchi","cannelloni"] },
+      { icon:"🍕", priority:92, keys:["pizza","focaccia","pinsa"] },
+      { icon:"🍔", priority:91, keys:["burger","hamburger","cheeseburger"] },
+      { icon:"🥘", priority:90, keys:["risotto","paella","couscous","tajine","wok","curry","chili","ragout","ragoût","blanquette"] },
+      { icon:"🍚", priority:89, keys:["riz","rice bowl","poke bowl","poké bowl"] },
+      { icon:"🥔", priority:88, keys:["pomme de terre","pommes de terre","patate","patates","purée","gratin dauphinois","frites","gnocchi de pomme de terre"] },
+      { icon:"🥚", priority:87, keys:["oeuf","œuf","oeufs","œufs","omelette","frittata"] },
+      { icon:"🧀", priority:86, keys:["fromage","chevre","chèvre","comte","comté","brie","raclette","fondue","mozzarella","parmesan","gouda","bleu"] },
+      { icon:"🍄", priority:85, keys:["champignon","champignons","truffe","truffes","morille","morilles","cepe","cèpe","cepes","cèpes"] },
+      { icon:"🥪", priority:84, keys:["sandwich","wrap","bagel","croque","panini"] },
+
+      // Légumes marquants : priorités plus élevées pour éviter qu'un légume soit confondu avec un accompagnement générique
+      { icon:"🌿", priority:140, keys:["asperge","asperges"] },
+      { icon:"🍅", priority:83, keys:["tomate","tomates"] },
+      { icon:"🥕", priority:82, keys:["carotte","carottes"] },
+      { icon:"🥦", priority:81, keys:["brocoli","brocolis","chou","choux","chou fleur","chou-fleur"] },
+      { icon:"🍆", priority:80, keys:["aubergine","aubergines"] },
+      { icon:"🥒", priority:79, keys:["courgette","courgettes","concombre","concombres"] },
+      { icon:"🌽", priority:78, keys:["mais","maïs"] },
+      { icon:"🫘", priority:77, keys:["haricot","haricots","lentille","lentilles","pois chiche","pois chiches","feve","fève","feves","fèves"] },
+      { icon:"🫛", priority:76, keys:["petit pois","petits pois","pois"] },
+      { icon:"🎃", priority:75, keys:["potiron","potimarron","courge","butternut"] },
+      { icon:"🧅", priority:74, keys:["oignon","oignons","echalote","échalote","poireau","poireaux"] },
+      { icon:"🌱", priority:73, keys:["epinard","épinard","epinards","épinards"] },
+      { icon:"🍠", priority:72, keys:["patate douce"] },
+      { icon:"🫚", priority:71, keys:["gingembre"] },
+      { icon:"🥬", priority:70, keys:["endive","endives","salade verte","laitue"] },
+      { icon:"🫒", priority:69, keys:["olive","olives"] },
+      { icon:"🫑", priority:68, keys:["poivron","poivrons"] },
+      { icon:"🌰", priority:67, keys:["chataigne","châtaigne","chataignes","châtaignes","marron","marrons"] },
+      { icon:"🧄", priority:66, keys:["ail"] },
+
+      // Desserts / sucré
+      { icon:"🍫", priority:130, course:"dessert", keys:["chocolat","chocolate","cacao","brownie","fondant","moelleux","mousse au chocolat"] },
+      { icon:"🍓", priority:129, course:"dessert", keys:["fraise","fraises","framboise","framboises","fruit rouge","fruits rouges"] },
+      { icon:"🍌", priority:128, course:"dessert", keys:["banane","bananes"] },
+      { icon:"🍎", priority:127, course:"dessert", keys:["pomme","pommes","tatin"] },
+      { icon:"🍐", priority:126, course:"dessert", keys:["poire","poires"] },
+      { icon:"🍋", priority:125, course:"dessert", keys:["citron","citron vert","orange","agrumes","mandarine"] },
+      { icon:"🍍", priority:124, course:"dessert", keys:["ananas","mangue","passion","exotique","coco","noix de coco"] },
+      { icon:"🍰", priority:123, course:"dessert", keys:["gateau","gâteau","cake","genoise","génoise","bavarois","entremets","charlotte","tiramisu","cheesecake","opera","opéra"] },
+      { icon:"🥧", priority:122, course:"dessert", keys:["tarte","tartelette","crumble","clafoutis"] },
+      { icon:"🍦", priority:121, course:"dessert", keys:["glace","glacé","sorbet","parfait glace","parfait glacé"] },
+      { icon:"🍮", priority:120, course:"dessert", keys:["creme","crème","flan","panna cotta","pudding","custard","brulee","brûlée"] },
+      { icon:"🥞", priority:119, course:"dessert", keys:["crepe","crêpe","gaufre","pancake"] },
+      { icon:"☕", priority:118, course:"dessert", keys:["cafe","café","moka","espresso"] },
+      { icon:"🍪", priority:117, course:"dessert", keys:["biscuit","cookie","sable","sablé","macaron"] },
+      { icon:"🍨", priority:116, course:"dessert", keys:["mousse","ile flottante","île flottante"] },
+    ];
+
+    const GENERIC_ICON_POOL = {
+      entree: ["🥗","🥣","🌿","🍅","🍄","🥕","🍈","🧀"],
+      plat: ["🍽️","🥘","🍝","🐟","🥩","🍗","🥬","🍄","🍚","🥔"],
+      dessert: ["🍰","🍮","🍓","🍫","🍪","🍦","🥧","🍍","🍐","🍎"],
+    };
+
+    function splitDishChoices(text){
+      return cleanDisplayText(text)
+        .split(/\s*\/\s*/)
+        .map(part => cleanDisplayText(part))
+        .filter(Boolean);
+    }
+
+    function dishKey(text){
+      return normText(text).replace(/\s+/g, " ");
+    }
+
+    function getIconCandidates(text, course){
+      const t = normText(text)
+        .replace(/[\/_(),.;:|+\-]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      if (!t) return [...(GENERIC_ICON_POOL[course] || ["🍽️"])];
+
+      const matches = [];
+      for (const rule of ICON_RULES){
+        if (rule.course && rule.course !== course) continue;
+
+        let score = 0;
+        for (const key of rule.keys){
+          const nk = normText(key);
+          if (!nk) continue;
+          if (t.includes(nk)) score += 10 + nk.length;
+        }
+        if (!score) continue;
+
+        matches.push({
+          icon: rule.icon,
+          score: (rule.priority || 0) * 1000 + score,
+        });
+      }
+
+      matches.sort((a, b) => b.score - a.score);
+      const uniqueIcons = [];
+      const seen = new Set();
+      for (const match of matches){
+        if (!seen.has(match.icon)){
+          uniqueIcons.push(match.icon);
+          seen.add(match.icon);
+        }
+      }
+
+      const fallbackIcons = GENERIC_ICON_POOL[course] || ["🍽️"];
+      for (const icon of fallbackIcons){
+        if (!seen.has(icon)) uniqueIcons.push(icon);
+      }
+      return uniqueIcons;
+    }
+
+    function resetIconAssignments(){
+      iconAssignments = {
+        entree: new Map(),
+        plat: new Map(),
+        dessert: new Map(),
+      };
+      usedIconsByCourse = {
+        entree: new Set(),
+        plat: new Set(),
+        dessert: new Set(),
+      };
+    }
+
+    function assignIconToDish(text, course){
+      const key = dishKey(text);
+      if (!key) return (GENERIC_ICON_POOL[course] || ["🍽️"])[0];
+
+      if (iconAssignments[course].has(key)){
+        return iconAssignments[course].get(key);
+      }
+
+      const candidates = getIconCandidates(text, course);
+      let chosen = candidates.find(icon => !usedIconsByCourse[course].has(icon));
+      if (!chosen) chosen = candidates[0] || (GENERIC_ICON_POOL[course] || ["🍽️"])[0];
+
+      iconAssignments[course].set(key, chosen);
+      usedIconsByCourse[course].add(chosen);
+      return chosen;
+    }
+
+    function computeIconAssignments(sourceRows){
+      resetIconAssignments();
+      for (const row of sourceRows){
+        for (const course of ["entree", "plat", "dessert"]){
+          const parts = splitDishChoices(row[course] ?? "");
+          for (const part of parts){
+            assignIconToDish(part, course);
+          }
+        }
+      }
+    }
+
+    function getAssignedIcon(text, course){
+      const key = dishKey(text);
+      if (!key) return (GENERIC_ICON_POOL[course] || ["🍽️"])[0];
+      return iconAssignments[course].get(key) || assignIconToDish(text, course);
+    }
+
+    function renderCourseContent(text, course){
+      const parts = splitDishChoices(text);
+      if (!parts.length) return "";
+
+      if (displayMode === "icons"){
+        return parts
+          .map(part => `<span class="dishPart"><span class="ico">${getAssignedIcon(part, course)}</span></span>`)
+          .join('<span class="dishSep"> / </span>');
+      }
+
+      return parts
+        .map(part => `<span class="dishPart"><span class="ico">${getAssignedIcon(part, course)}</span> ${esc(part)}</span>`)
+        .join('<span class="dishSep"> / </span>');
+    }
+
+    function buildMenu(entree, plat, dessert){
+      const lines = [];
+      const courses = [
+        { key:"entree", label:"Entrée", value: entree },
+        { key:"plat", label:"Plat", value: plat },
+        { key:"dessert", label:"Dessert", value: dessert },
+      ];
+
+      for (const course of courses){
+        if (!String(course.value ?? "").trim()) continue;
+        const rendered = renderCourseContent(course.value, course.key);
+        if (!rendered) continue;
+        lines.push(`<div class="courseLine ${displayMode === 'icons' ? 'iconOnlyLine' : ''}"><span class="courseLabel">${course.label} :</span> <span class="courseValue">${rendered}</span></div>`);
+      }
+      return lines.join("");
+    }
+
+    function cleanAllergyText(value){
+      const raw = cleanDisplayText(value);
+      if (!raw) return "";
+
+      const normalized = normText(raw)
+        .replace(/[\s.,;:!?()\[\]{}\"'\-]+/g, " ")
+        .trim();
+
+      const negativeAnswers = new Set([
+        "non", "no", "none", "aucun", "aucune", "ras", "r a s",
+        "neant", "na", "n a", "nil", "0", "false",
+        "pas d allergie", "pas allergie", "pas d allergies", "pas allergies",
+        "aucune allergie", "aucunes allergies", "sans allergie", "sans allergies"
+      ]);
+      if (negativeAnswers.has(normalized)) return "";
+
+      const cleaned = raw.replace(/^\s*(oui|yes)\s*[:;,.\-–—]?\s*/i, "").trim();
+      if (!cleaned || negativeAnswers.has(normText(cleaned))) return "";
+
+      return cleaned;
+    }
+
+    function firstExistingHeaderIndex(headers, patterns, fallback = -1){
+      for (let i = 0; i < headers.length; i++){
+        const t = normText(headers[i]);
+        if (!t) continue;
+        if (patterns.some(p => t.includes(normText(p)))) return i;
+      }
+      return fallback;
+    }
+
+    function renderLabel(r){
+      const name = cleanDisplayText(r.name || "");
+      const menu = buildMenu(r.entree, r.plat, r.dessert);
+      const allergies = cleanAllergyText(r.allergies);
+      const notes = cleanDisplayText(r.notes || "");
+      const notesKind = cleanDisplayText(r.notesKind || (String(notes).trim() ? "Remarques" : ""));
+      const role = cleanDisplayText(r.role || "");
+
+      if (!name) return "";
+
+      const allergyLine = allergies
+        ? `<div class="allergies"><strong>Allergies :</strong> ${esc(allergies)}</div>`
+        : "";
+      const notesLine = notes
+        ? `<div class="allergies"><strong>${esc(notesKind)} :</strong> ${esc(notes)}</div>`
+        : "";
+      const infoBlock = allergyLine || notesLine ? `${allergyLine}${notesLine}` : `<div class="allergies"></div>`;
+
+      return `
+        <div class="labelWrap"><div class="label">
+          <div>
+            <div class="top">
+              <div class="nameBlock">
+                <div class="name">${esc(name)}</div>
+                ${role ? `<div class="role">${esc(role)}</div>` : ""}
+                ${groupName ? `<div class="group">${esc(groupName)}</div>` : ""}
+              </div>
+              <div class="topRight">
+                ${logoLcdrDataUrl ? `<img class="logo" src="${logoLcdrDataUrl}" alt="Logo au-dessus" />` : ""}
+              </div>
+            </div>
+            <div class="menu">${menu}</div>
+          </div>
+          ${infoBlock}
+          ${logoGroupDataUrl ? `<img class="logoBottom" src="${logoGroupDataUrl}" alt="Logo en-dessous" />` : ""}
+        </div></div>
+      `;
+    }
+
+    function normalizeLabelHeights(){
+      const labels = Array.from(document.querySelectorAll('.label'));
+      if (!labels.length) return;
+      labels.forEach(l => { l.style.height = 'auto'; });
+      const maxH = Math.max(...labels.map(l => l.getBoundingClientRect().height));
+      const h = Math.ceil(maxH);
+      labels.forEach(l => { l.style.height = h + 'px'; });
+    }
+
+    function generateNow(){
+      computeIconAssignments(rows);
+      sheetEl.innerHTML = rows.map(renderLabel).filter(Boolean).join("");
+      requestAnimationFrame(() => {
+        requestAnimationFrame(normalizeLabelHeights);
+      });
+      log("OK: étiquettes générées =", sheetEl.children.length, "| mode =", displayMode);
+      printBtn.disabled = sheetEl.children.length === 0;
+    }
+
+    function findHeaderIndex(headers, patterns, startIdx = 0){
+      for (let i = startIdx; i < headers.length; i++){
+        const t = normText(headers[i]);
+        if (!t) continue;
+        if (patterns.some(p => t.includes(normText(p)))) return i;
+      }
+      return -1;
+    }
+
+    function looksLikeIgnoredColumn(header){
+      const t = normText(header);
+      if (!t) return false;
+      return [
+        "email", "e-mail", "mail", "telephone", "tel", "gsm", "societe", "société",
+        "fonction", "adresse", "code postal", "ville", "pays", "date", "heure",
+        "accompagn", "photo", "image", "autorisation"
+      ].some(k => t.includes(normText(k)));
+    }
+
+    function firstUsefulCellAfter(row, headers, startIdx, usedIndexes, maxLookAhead = 4){
+      const end = Math.min(headers.length || row.length || 0, startIdx + maxLookAhead);
+      for (let i = startIdx; i < end; i++){
+        if (usedIndexes.has(i)) continue;
+        if (looksLikeIgnoredColumn(headers[i])) continue;
+        const v = row[i];
+        if (String(v ?? "").trim()) return { idx: i, value: v };
+      }
+      return { idx: -1, value: "" };
+    }
+
+    function detectSimpleFormatColumns(headers){
+      const detectedNameIdx = findHeaderIndex(headers, ["nom prenom", "nom prénom", "participant", "participants", "convive", "client"], 0);
+      const nameIdx = detectedNameIdx >= 0 ? detectedNameIdx : 1;
+
+      const entreeIdx = findHeaderIndex(headers, ["entree", "entrée", "entrees", "entrées", "starter"], 0);
+      const platIdx = findHeaderIndex(headers, ["plat", "plats", "principal", "main course", "menu plat"], 0);
+      const dessertIdx = findHeaderIndex(headers, ["dessert", "desserts"], 0);
+
+      let serviceColumns = [];
+      if (entreeIdx >= 0) serviceColumns.push({ key:"entree", label:"Entrée", idx: entreeIdx });
+      if (platIdx >= 0) serviceColumns.push({ key:"plat", label:"Plat", idx: platIdx });
+      if (dessertIdx >= 0) serviceColumns.push({ key:"dessert", label:"Dessert", idx: dessertIdx });
+
+      if (!serviceColumns.length){
+        serviceColumns = [
+          { key:"entree", label:"Entrée", idx:2 },
+          { key:"plat", label:"Plat", idx:3 },
+          { key:"dessert", label:"Dessert", idx:4 },
+        ].filter(c => c.idx < headers.length || headers.length === 0);
+      }
+
+      serviceColumns.sort((a, b) => a.idx - b.idx);
+
+      const allergyIdx = findHeaderIndex(headers, ["allergie", "allergies", "allergene", "allergène", "allergenes", "allergènes", "intolerance", "intolérance", "regime", "régime"], 0);
+      const notesIdx = findHeaderIndex(headers, ["remarque", "remarques", "commentaire", "commentaires", "note", "notes", "observation", "observations"], 0);
+
+      const maxServiceIdx = serviceColumns.length ? Math.max(...serviceColumns.map(c => c.idx)) : 1;
+      const servicePlan = serviceColumns.map(c => c.key).join(" + ");
+
+      return { nameIdx, serviceColumns, allergyIdx, notesIdx, maxServiceIdx, servicePlan };
+    }
+
+    fileInput.addEventListener('change', async (e) => {
+      debugEl.textContent = "";
+      const file = e.target.files?.[0];
+      if (!file) return;
+
+      if (typeof XLSX === "undefined"){
+        log("ERREUR: librairie XLSX non chargée (fichier local manquant ?).");
+        return;
+      }
+
+      try{
+        const data = await file.arrayBuffer();
+        const wb = XLSX.read(data, { type: "array" });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const table = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", blankrows: false });
+
+        if (!table.length){
+          log("Aucune ligne trouvée (feuille vide ou lecture échouée).");
+          rows = [];
+          generateNow();
+          return;
+        }
+
+        const headerRow = table[0] || [];
+        log("Colonnes (ligne 1) =", headerRow);
+
+        const h = (table[0] || []).map(v => String(v ?? "").trim());
+        const hLower = h.map(v => v.toLowerCase());
+
+        const isGoogleForms = (hLower[2] || "").includes("accompagn") || hLower.some(x => x.includes("je serai accompagné"));
+        const casinoHeaderIdx = table.findIndex(r => normText(r?.[2]) === "participants");
+        const isCasinoMenu = casinoHeaderIdx >= 0 && (table[casinoHeaderIdx - 1] || []).some(v => {
+          const t = normText(v);
+          return t.includes("entree") || t.includes("entrees") || t.includes("plats") || t.includes("dessert") || t.includes("desserts");
+        });
+        const isKiwanis = (hLower[hLower.length - 1] || "") === "jeux" || hLower.some((x, idx) => idx === hLower.length - 1 && x.includes("jeux"));
+
+        log("Format détecté =", isGoogleForms ? "Google Forms" : (isKiwanis ? "Kiwanis" : (isCasinoMenu ? "Casino/Menu" : "Autre format")));
+
+        rows = [];
+        const dataRows = table.slice(1);
+
+        if (isGoogleForms){
+          const allergyIdx = firstExistingHeaderIndex(h, ["allergie", "allergies", "allergene", "allergène", "intolerance", "intolérance", "regime", "régime"], -1);
+          const guestAllergyIdx = firstExistingHeaderIndex(h, ["allergie accompagnant", "allergies accompagnant", "intolerance accompagnant", "régime accompagnant", "regime accompagnant"], allergyIdx);
+          const memberAllergyIdx = firstExistingHeaderIndex(h, ["allergie membre", "allergies membre", "allergie participant", "allergies participant", "intolerance membre", "régime membre", "regime membre"], allergyIdx);
+
+          for (const r of dataRows){
+            const nom = cleanDisplayText(r[0] ?? "");
+            const prenom = cleanDisplayText(r[1] ?? "");
+            const name = `${nom} ${prenom}`.trim();
+            if (!name) continue;
+
+            const hasGuest = String(r[2] ?? "").trim().toUpperCase() === "OUI";
+            const photoAuth = String(r[9] ?? "").trim().toUpperCase() === "OUI";
+
+            rows.push({
+              name,
+              entree: cleanDisplayText(r[6] ?? ""),
+              plat: cleanDisplayText(r[7] ?? ""),
+              dessert: cleanDisplayText(r[8] ?? ""),
+              allergies: memberAllergyIdx >= 0 ? cleanDisplayText(r[memberAllergyIdx] ?? "") : "",
+              role: "",
+              photoAuth,
+            });
+
+            if (hasGuest){
+              rows.push({
+                name,
+                entree: cleanDisplayText(r[3] ?? ""),
+                plat: cleanDisplayText(r[4] ?? ""),
+                dessert: cleanDisplayText(r[5] ?? ""),
+                allergies: guestAllergyIdx >= 0 ? cleanDisplayText(r[guestAllergyIdx] ?? "") : "",
+                role: "accompagnant",
+                photoAuth,
+              });
+            }
+          }
+        } else if (isKiwanis){
+          const header = table[0] || [];
+          const entreeLabels = [header[1] ?? "", header[2] ?? ""];
+          const platLabels = [header[3] ?? "", header[4] ?? ""];
+          const dessertLabels = [header[5] ?? "", header[6] ?? ""];
+          const jeuxIdx = header.length - 1;
+          const allergyIdx = firstExistingHeaderIndex(header, ["allergie", "allergies", "allergene", "allergène", "intolerance", "intolérance", "regime", "régime"], -1);
+
+          const isOne = (cell) => {
+            if (cell === null || cell === undefined) return false;
+            if (typeof cell === "number") return cell === 1;
+            return String(cell).trim().toUpperCase() === "1";
+          };
+
+          const pick = (labels, r, idxs) => {
+            const chosen = [];
+            for (let j = 0; j < idxs.length; j++){
+              if (isOne(r[idxs[j]])) chosen.push(cleanDisplayText(labels[j]));
+            }
+            return chosen.filter(Boolean).join(" / ");
+          };
+
+          for (const r of dataRows){
+            const name = cleanDisplayText(r[0] ?? "");
+            if (!name) continue;
+
+            const entree = pick(entreeLabels, r, [1, 2]);
+            const plat = pick(platLabels, r, [3, 4]);
+            const dessert = pick(dessertLabels, r, [5, 6]);
+            const jeuxCell = r[jeuxIdx];
+            const notes = isOne(jeuxCell) ? "jeux ok" : "";
+
+            rows.push({
+              name,
+              entree,
+              plat,
+              dessert,
+              allergies: allergyIdx >= 0 ? cleanDisplayText(r[allergyIdx] ?? "") : "",
+              notes,
+              notesKind: notes ? "Remarques" : "",
+              role: "",
+              photoAuth: null,
+            });
+          }
+        } else if (isCasinoMenu){
+          const header = table[casinoHeaderIdx] || [];
+          const entreeLabels = [header[3] ?? "", header[4] ?? "", header[5] ?? ""];
+          const platLabels = [header[6] ?? "", header[7] ?? "", header[8] ?? ""];
+          const dessertLabels = [header[9] ?? "", header[10] ?? ""];
+          const allergyIdx = firstExistingHeaderIndex(header, ["allergie", "allergies", "allergene", "allergène", "intolerance", "intolérance", "regime", "régime"], -1);
+          const notesIdx = firstExistingHeaderIndex(header, ["remarque", "remarques", "commentaire", "commentaires", "note", "notes", "observation", "observations"], 11);
+          const totalIdx = table.findIndex((r, i) => i > casinoHeaderIdx && String(r?.[2] ?? "").toUpperCase().includes("TOTAL"));
+          const startIdx = casinoHeaderIdx + 1;
+          const endIdx = totalIdx >= 0 ? totalIdx : table.length;
+
+          const isMarked = (cell) => {
+            if (cell === null || cell === undefined) return false;
+            if (typeof cell === "number") return cell !== 0;
+            if (typeof cell === "boolean") return cell;
+            return String(cell).trim() !== "" && String(cell).trim() !== "0";
+          };
+
+          const pickOneOrMore = (labels, r, idxs) => {
+            const chosen = [];
+            for (let j = 0; j < idxs.length; j++){
+              if (isMarked(r[idxs[j]])) chosen.push(cleanDisplayText(labels[j]));
+            }
+            return chosen.filter(Boolean).join(" / ");
+          };
+
+          for (let i = startIdx; i < endIdx; i++){
+            const r = table[i] || [];
+            const name = cleanDisplayText(r[2] ?? "");
+            if (!name) continue;
+
+            const entree = pickOneOrMore(entreeLabels, r, [3, 4, 5]);
+            const plat = pickOneOrMore(platLabels, r, [6, 7, 8]);
+            const dessert = pickOneOrMore(dessertLabels, r, [9, 10]);
+            const notes = notesIdx >= 0 ? cleanDisplayText(r[notesIdx] ?? "") : cleanDisplayText(r[11] ?? "");
+
+            rows.push({
+              name,
+              entree,
+              plat,
+              dessert,
+              allergies: allergyIdx >= 0 ? cleanDisplayText(r[allergyIdx] ?? "") : "",
+              notes,
+              notesKind: notes ? "Remarques" : "",
+              role: "",
+              photoAuth: null,
+            });
+          }
+        } else {
+          const simpleCols = detectSimpleFormatColumns(h);
+          log("Services détectés =", simpleCols.servicePlan || "non détecté");
+          log("Colonnes utiles =", {
+            nom: simpleCols.nameIdx,
+            services: simpleCols.serviceColumns.map(c => `${c.key}:${c.idx}`),
+            allergies: simpleCols.allergyIdx,
+            remarques: simpleCols.notesIdx,
+          });
+
+          rows = dataRows
+            .map((r) => {
+              const obj = {
+                name: cleanDisplayText(r[simpleCols.nameIdx] ?? ""),
+                entree: "",
+                plat: "",
+                dessert: "",
+                allergies: "",
+                notes: "",
+                notesKind: "Remarques",
+                role: "",
+                photoAuth: null,
+              };
+
+              for (const c of simpleCols.serviceColumns){
+                obj[c.key] = cleanDisplayText(r[c.idx] ?? "");
+              }
+
+              const usedIndexes = new Set([simpleCols.nameIdx, ...simpleCols.serviceColumns.map(c => c.idx)]);
+
+              if (simpleCols.allergyIdx >= 0){
+                obj.allergies = cleanDisplayText(r[simpleCols.allergyIdx] ?? "");
+                usedIndexes.add(simpleCols.allergyIdx);
+              } else {
+                const foundAllergies = firstUsefulCellAfter(r, h, simpleCols.maxServiceIdx + 1, usedIndexes, 4);
+                obj.allergies = cleanDisplayText(foundAllergies.value ?? "");
+                if (foundAllergies.idx >= 0) usedIndexes.add(foundAllergies.idx);
+              }
+
+              if (simpleCols.notesIdx >= 0){
+                obj.notes = cleanDisplayText(r[simpleCols.notesIdx] ?? "");
+              } else {
+                const notesStart = simpleCols.allergyIdx >= 0
+                  ? simpleCols.allergyIdx + 1
+                  : Math.max(simpleCols.maxServiceIdx + 1, ...Array.from(usedIndexes)) + 1;
+                const foundNotes = firstUsefulCellAfter(r, h, notesStart, usedIndexes, 4);
+                obj.notes = cleanDisplayText(foundNotes.value ?? "");
+              }
+
+              return obj;
+            })
+            .filter(obj => String(obj.name).trim() !== "");
+        }
+
+        log("OK: lignes clients =", rows.length);
+        generateNow();
+      } catch (err){
+        log("ERREUR lecture Excel:", String(err?.message || err));
+        rows = [];
+        generateNow();
+      }
+    });
+
+    function loadLogoFile(file, which){
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (which === "lcdr") logoLcdrDataUrl = reader.result;
+        if (which === "group") logoGroupDataUrl = reader.result;
+        log(`OK: ${which === "lcdr" ? "Logo au-dessus" : "Logo en-dessous"} chargé`);
+        if (rows.length) generateNow();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    logoLcdrInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      loadLogoFile(file, "lcdr");
+    });
+
+    logoGroupInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      loadLogoFile(file, "group");
+    });
+
+    groupNameInput.addEventListener('input', (e) => {
+      groupName = cleanDisplayText(e.target.value || "");
+      if (rows.length) generateNow();
+    });
+
+    displayModeInput.addEventListener('change', (e) => {
+      displayMode = e.target.value === 'icons' ? 'icons' : 'full';
+      if (rows.length) generateNow();
+    });
+
+    printBtn.addEventListener('click', () => window.print());
+
+    const helpBtn = document.getElementById('helpBtn');
+    const helpModal = document.getElementById('helpModal');
+    const closeHelp = document.getElementById('closeHelp');
+
+    if (helpBtn && helpModal && closeHelp){
+      helpBtn.addEventListener('click', () => {
+        helpModal.style.display = 'flex';
+      });
+
+      closeHelp.addEventListener('click', () => {
+        helpModal.style.display = 'none';
+      });
+
+      helpModal.addEventListener('click', (e) => {
+        if (e.target === helpModal) helpModal.style.display = 'none';
+      });
+    }
+  </script>
+</body>
+</html>
